@@ -71,3 +71,10 @@ def get_project(project_id: str):
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     return project
+
+
+@app.delete("/api/projects/{project_id}", status_code=204)
+def delete_project(project_id: str):
+    project = projects.pop(project_id, None)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")

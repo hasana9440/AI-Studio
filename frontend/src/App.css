@@ -253,6 +253,13 @@ textarea {
   line-height: 1.7;
 }
 
+.character-count {
+  justify-self: end;
+  color: #a1a3ab;
+  font-size: 10px;
+  font-weight: 600;
+}
+
 input:focus,
 textarea:focus,
 select:focus {
@@ -337,6 +344,14 @@ select:focus {
   padding: 10px;
   border: 1px solid #ededf1;
   border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 150ms, background 150ms;
+}
+
+.project-card:hover,
+.project-card.selected {
+  border-color: #ffc4b5;
+  background: #fffaf8;
 }
 
 .project-preview {
@@ -378,6 +393,55 @@ select:focus {
   font-size: 9px;
   font-weight: 800;
   text-transform: uppercase;
+}
+
+.delete-button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #a7a8af;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.delete-button:hover {
+  background: #fff0eb;
+  color: #c94b2e;
+}
+
+.project-detail {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid #ededf1;
+  border-radius: 10px;
+  background: #fafafd;
+}
+
+.project-detail-heading {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.project-detail h3 {
+  margin: 8px 0 0;
+  font-family: Georgia, serif;
+  font-size: 15px;
+}
+
+.project-detail p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: #777984;
+  font-size: 12px;
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 @media (max-width: 900px) {

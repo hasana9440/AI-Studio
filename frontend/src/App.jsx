@@ -13,6 +13,8 @@ function App() {
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [selectedId, setSelectedId] = useState(null)
+  const [deletingId, setDeletingId] = useState(null)
 
   async function loadProjects() {
     try {
@@ -56,6 +58,7 @@ function App() {
 
       const project = await response.json()
       setProjects((current) => [project, ...current])
+      setSelectedId(project.id)
       setForm({ title: '', script: '', duration: 60, style: 'cinematic' })
     } catch (requestError) {
       setError(requestError.message)
@@ -63,6 +66,27 @@ function App() {
       setSaving(false)
     }
   }
+
+  async function deleteProject(projectId) {
+    setDeletingId(projectId)
+    setError('')
+
+    try {
+      const response = await fetch(`${API_URL}/api/projects/${projectId}`, {
+        method: 'DELETE',
+      })
+      if (!response.ok) throw new Error('Could not delete project')
+
+      setProjects((current) => current.filter((project) => project.id !== projectId))
+      setSelectedId((current) => (current === projectId ? null : current))
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  const selectedProject = projects.find((project) => project.id === selectedId)
 
   return (
     <main className="app-shell">
@@ -130,6 +154,7 @@ function App() {
                   minLength="10"
                   required
                 />
+                <small className="character-count">{form.script.length} characters</small>
               </label>
 
               <div className="field-row">
@@ -179,7 +204,11 @@ function App() {
             ) : (
               <div className="project-list">
                 {projects.map((project) => (
-                  <article className="project-card" key={project.id}>
+                  <article
+                    className={`project-card ${selectedId === project.id ? 'selected' : ''}`}
+                    key={project.id}
+                    onClick={() => setSelectedId(project.id)}
+                  >
                     <div className="project-preview">
                       <span>{project.title.slice(0, 1).toUpperCase()}</span>
                     </div>
@@ -187,9 +216,33 @@ function App() {
                       <h3>{project.title}</h3>
                       <p>{project.duration}s · {project.style}</p>
                     </div>
-                    <span className="ready-badge">{project.status}</span>
+                    <button
+                      className="delete-button"
+                      type="button"
+                      aria-label={`Delete ${project.title}`}
+                      title="Delete project"
+                      disabled={deletingId === project.id}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        deleteProject(project.id)
+                      }}
+                    >
+                      {deletingId === project.id ? '…' : '×'}
+                    </button>
                   </article>
                 ))}
+              </div>
+            )}
+
+            {selectedProject && (
+              <div className="project-detail" aria-live="polite">
+                <div className="project-detail-heading">
+                  <div>
+                    <span className="ready-badge">{selectedProject.status}</span>
+                    <h3>{selectedProject.title}</h3>
+                  </div>
+                </div>
+                <p>{selectedProject.script}</p>
               </div>
             )}
           </section>
