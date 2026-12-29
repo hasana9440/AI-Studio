@@ -1,255 +1,345 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import './App.css'
+import { api } from './api'
+import ComposerPanel from './components/ComposerPanel'
+import ProjectsPanel from './components/ProjectsPanel'
+import ProjectWorkspace from './components/ProjectWorkspace'
+import Sidebar from './components/Sidebar'
+import TemplatesPanel from './components/TemplatesPanel'
 
-const API_URL = 'http://localhost:8000'
+const INITIAL_FORM = {
+  title: '',
+  script: '',
+  duration: 60,
+  style: 'cinematic',
+  voice: 'rahasya-deep',
+  aspect_ratio: '16:9',
+  language: 'te',
+  auto_generate: true,
+}
 
-function App() {
+export default function App() {
+  const [activeView, setActiveView] = useState('create')
+  const [health, setHealth] = useState(null)
+  const [presets, setPresets] = useState(null)
+  const [stats, setStats] = useState(null)
+  const [credits, setCredits] = useState(null)
+
   const [projects, setProjects] = useState([])
-  const [form, setForm] = useState({
-    title: '',
-    script: '',
-    duration: 60,
-    style: 'cinematic',
-  })
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+
+  const [form, setForm] = useState(INITIAL_FORM)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [selectedId, setSelectedId] = useState(null)
+  const [activeProject, setActiveProject] = useState(null)
   const [deletingId, setDeletingId] = useState(null)
+  const [toast, setToast] = useState(null)
 
-  async function loadProjects() {
+  const notify = useCallback((message, type = 'info') => {
+    setToast({ message, type })
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return undefined
+    const timer = setTimeout(() => setToast(null), 3500)
+    return () => clearTimeout(timer)
+  }, [toast])
+
+  const loadMeta = useCallback(async () => {
     try {
-      const response = await fetch(`${API_URL}/api/projects`)
-      if (!response.ok) throw new Error('Could not load projects')
-      setProjects(await response.json())
+      const [h, p, s, c] = await Promise.all([
+        api.health(),
+        api.presets(),
+        api.stats(),
+        api.credits().catch(() => null),
+      ])
+      setHealth(h)
+      setPresets(p)
+      setStats(s)
+      if (c) setCredits(c)
       setError('')
+    } catch {
+      setHealth(null)
+      setError('Backend is not reachable. Start FastAPI on port 8000.')
+    }
+  }, [])
+
+  const loadProjects = useCallback(async () => {
+    try {
+      const items = await api.listProjects({ search, status: statusFilter })
+      setProjects(items)
     } catch {
       setError('Backend is not reachable. Start FastAPI on port 8000.')
     }
-  }
+  }, [search, statusFilter])
+
+  const refreshProject = useCallback(async (projectId) => {
+    try {
+      const detail = await api.getProject(projectId)
+      setActiveProject(detail)
+      setProjects((current) => {
+        const exists = current.some((p) => p.id === detail.id)
+        if (!exists) return [detail, ...current]
+        return current.map((p) => (p.id === detail.id ? { ...p, ...detail } : p))
+      })
+      api.stats().then(setStats).catch(() => {})
+    } catch (err) {
+      notify(err.message, 'error')
+    }
+  }, [notify])
+
+  useEffect(() => {
+    loadMeta()
+  }, [loadMeta])
 
   useEffect(() => {
     loadProjects()
-  }, [])
+  }, [loadProjects])
 
-  function updateField(event) {
-    const { name, value } = event.target
-    setForm((current) => ({
-      ...current,
-      [name]: name === 'duration' ? Number(value) : value,
-    }))
-  }
+  // Poll any actively generating projects
+  useEffect(() => {
+    const hasGenerating =
+      projects.some((p) => p.status === 'generating') ||
+      activeProject?.status === 'generating'
 
-  async function createProject(event) {
+    if (!hasGenerating) return undefined
+
+    const interval = setInterval(async () => {
+      await loadProjects()
+      if (activeProject?.id && activeProject.status === 'generating') {
+        try {
+          const st = await api.getProjectStatus(activeProject.id)
+          if (st.status !== 'generating') {
+            await refreshProject(activeProject.id)
+            api.credits(true).then(setCredits).catch(() => {})
+            if (st.status === 'ready' && st.error_message) {
+              notify(`Completed with warning: ${st.error_message}`, 'error')
+            } else {
+              notify(
+                st.status === 'ready'
+                  ? 'Your video studio bundle is ready!'
+                  : `Generation failed: ${st.error_message || 'Unknown error'}`,
+                st.status === 'ready' ? 'success' : 'error'
+              )
+            }
+          } else {
+            setActiveProject((prev) =>
+              prev ? { ...prev, ...st } : prev
+            )
+          }
+        } catch {
+          // Ignore transient poll errors
+        }
+      }
+    }, 1000)
+
+    return () => clearInterval(interval)
+  }, [projects, activeProject, loadProjects, refreshProject, notify])
+
+  async function handleCreateProject(event) {
     event.preventDefault()
     setSaving(true)
     setError('')
 
     try {
-      const response = await fetch(`${API_URL}/api/projects`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      })
-
-      if (!response.ok) {
-        const details = await response.json()
-        throw new Error(details.detail?.[0]?.msg || 'Could not create project')
-      }
-
-      const project = await response.json()
-      setProjects((current) => [project, ...current])
-      setSelectedId(project.id)
-      setForm({ title: '', script: '', duration: 60, style: 'cinematic' })
-    } catch (requestError) {
-      setError(requestError.message)
+      const created = await api.createProject(form)
+      setActiveProject(created)
+      setForm(INITIAL_FORM)
+      setActiveView('workspace')
+      await loadProjects()
+      api.stats().then(setStats).catch(() => {})
+      notify(
+        form.auto_generate
+          ? 'Project created — generating scenes, visuals & soundtrack…'
+          : 'Draft project saved.',
+        'success'
+      )
+    } catch (err) {
+      setError(err.message)
+      notify(err.message, 'error')
     } finally {
       setSaving(false)
     }
   }
 
-  async function deleteProject(projectId) {
+  async function handleOpenProject(projectId) {
+    try {
+      const detail = await api.getProject(projectId)
+      setActiveProject(detail)
+      setActiveView('workspace')
+    } catch (err) {
+      notify(err.message, 'error')
+    }
+  }
+
+  async function handleDuplicateProject(projectId) {
+    try {
+      const copy = await api.duplicateProject(projectId)
+      await loadProjects()
+      api.stats().then(setStats).catch(() => {})
+      notify(`Duplicated "${copy.title}".`, 'success')
+    } catch (err) {
+      notify(err.message, 'error')
+    }
+  }
+
+  async function handleDeleteProject(projectId) {
     setDeletingId(projectId)
     setError('')
 
     try {
-      const response = await fetch(`${API_URL}/api/projects/${projectId}`, {
-        method: 'DELETE',
-      })
-      if (!response.ok) throw new Error('Could not delete project')
-
-      setProjects((current) => current.filter((project) => project.id !== projectId))
-      setSelectedId((current) => (current === projectId ? null : current))
-    } catch (requestError) {
-      setError(requestError.message)
+      await api.deleteProject(projectId)
+      setProjects((current) => current.filter((p) => p.id !== projectId))
+      if (activeProject?.id === projectId) {
+        setActiveProject(null)
+        setActiveView('projects')
+      }
+      api.stats().then(setStats).catch(() => {})
+      notify('Project deleted.', 'success')
+    } catch (err) {
+      setError(err.message)
+      notify(err.message, 'error')
     } finally {
       setDeletingId(null)
     }
   }
 
-  const selectedProject = projects.find((project) => project.id === selectedId)
+  function handleUseTemplate(template) {
+    setForm({
+      title: template.title,
+      script: template.script,
+      duration: template.duration,
+      style: template.style,
+      voice: template.voice,
+      aspect_ratio: template.aspect_ratio,
+      language: template.language,
+      auto_generate: true,
+    })
+    setActiveView('create')
+    notify(`Loaded template "${template.title}".`, 'info')
+  }
+
+  const headerSubtitle =
+    activeView === 'workspace'
+      ? 'Studio Workspace'
+      : activeView === 'projects'
+        ? 'Project Library'
+        : activeView === 'templates'
+          ? 'Story Templates'
+          : 'Rahasya Lokam'
+
+  const headerTitle =
+    activeView === 'workspace' && activeProject
+      ? activeProject.title
+      : activeView === 'projects'
+        ? 'Your videos'
+        : activeView === 'templates'
+          ? 'Pick a mystery'
+          : 'AI video studio'
 
   return (
     <main className="app-shell">
-      <aside className="sidebar">
-        <a className="brand" href="/" aria-label="Rahasya AI Studio home">
-          <span className="brand-mark">R</span>
-          <span>Rahasya</span>
-        </a>
-
-        <nav className="nav-list" aria-label="Primary navigation">
-          <a className="nav-item active" href="#create"><span>✦</span> Create</a>
-          <a className="nav-item" href="#projects"><span>▦</span> Projects</a>
-        </nav>
-
-        <div className="sidebar-footer">
-          <span className="status-dot"></span>
-          <div>
-            <strong>Studio status</strong>
-            <small>All systems ready</small>
-          </div>
-        </div>
-      </aside>
+      <Sidebar
+        activeView={activeView}
+        onNavigate={setActiveView}
+        health={health}
+        stats={stats}
+        credits={credits}
+        hasActiveProject={Boolean(activeProject)}
+      />
 
       <section className="workspace">
         <header className="topbar">
-          <div>
-            <p className="eyebrow">Rahasya Lokam</p>
-            <h1>AI video studio</h1>
+          <div className="topbar-heading">
+            <p className="eyebrow">{headerSubtitle}</p>
+            <h1 className="telugu-text">{headerTitle}</h1>
           </div>
-          <button className="avatar" type="button" aria-label="Open profile">RL</button>
+          <div className="topbar-right">
+            <span className="engine-pill">
+              {health?.capabilities?.ffmpeg_available ? 'MP4 Engine' : 'Storyboard Engine'}
+            </span>
+            <button
+              className="avatar"
+              type="button"
+              onClick={() => setActiveView('projects')}
+              aria-label="Open projects"
+            >
+              RL
+            </button>
+          </div>
         </header>
 
-        <div className="content-grid">
-          <section className="composer" id="create">
-            <div className="section-heading">
-              <div>
-                <p className="step-label">NEW PROJECT</p>
-                <h2>Create a story</h2>
-              </div>
-              <span className="credit-pill">MVP</span>
+        {toast && (
+          <div className={`toast toast-${toast.type}`} role="status">
+            {toast.message}
+          </div>
+        )}
+
+        <div className="page-container">
+          {activeView === 'create' && (
+            <div className="content-grid">
+              <ComposerPanel
+                form={form}
+                setForm={setForm}
+                presets={presets}
+                credits={credits}
+                saving={saving}
+                error={error}
+                onSubmit={handleCreateProject}
+                onNotify={notify}
+              />
+              <ProjectsPanel
+                projects={projects}
+                selectedId={activeProject?.id}
+                search={search}
+                onSearchChange={setSearch}
+                statusFilter={statusFilter}
+                onStatusFilterChange={setStatusFilter}
+                onOpenProject={handleOpenProject}
+                onDuplicateProject={handleDuplicateProject}
+                onDeleteProject={handleDeleteProject}
+                deletingId={deletingId}
+                compact
+              />
             </div>
+          )}
 
-            {error && <div className="error-banner" role="alert">{error}</div>}
+          {activeView === 'projects' && (
+            <ProjectsPanel
+              projects={projects}
+              selectedId={activeProject?.id}
+              search={search}
+              onSearchChange={setSearch}
+              statusFilter={statusFilter}
+              onStatusFilterChange={setStatusFilter}
+              onOpenProject={handleOpenProject}
+              onDuplicateProject={handleDuplicateProject}
+              onDeleteProject={handleDeleteProject}
+              deletingId={deletingId}
+            />
+          )}
 
-            <form onSubmit={createProject}>
-              <label>
-                <span>Project title</span>
-                <input
-                  name="title"
-                  value={form.title}
-                  onChange={updateField}
-                  placeholder="e.g. వృద్ధాప్య చీకట్లోని रहस్యం"
-                  minLength="3"
-                  required
-                />
-              </label>
+          {activeView === 'templates' && (
+            <TemplatesPanel
+              templates={presets?.templates || []}
+              onUseTemplate={handleUseTemplate}
+            />
+          )}
 
-              <label>
-                <span>Telugu script</span>
-                <textarea
-                  name="script"
-                  value={form.script}
-                  onChange={updateField}
-                  placeholder="మీ కథను ఇక్కడ తెలుగులో రాయండి..."
-                  minLength="10"
-                  required
-                />
-                <small className="character-count">{form.script.length} characters</small>
-              </label>
-
-              <div className="field-row">
-                <label>
-                  <span>Duration</span>
-                  <select name="duration" value={form.duration} onChange={updateField}>
-                    <option value="30">30 seconds</option>
-                    <option value="60">60 seconds</option>
-                    <option value="90">90 seconds</option>
-                    <option value="120">120 seconds</option>
-                  </select>
-                </label>
-
-                <label>
-                  <span>Visual style</span>
-                  <select name="style" value={form.style} onChange={updateField}>
-                    <option value="cinematic">Cinematic</option>
-                    <option value="documentary">Documentary</option>
-                    <option value="dark">Dark mystery</option>
-                    <option value="animated">Animated</option>
-                  </select>
-                </label>
-              </div>
-
-              <button className="create-button" type="submit" disabled={saving}>
-                {saving ? 'Creating…' : 'Create video project'}
-                <span>→</span>
-              </button>
-            </form>
-          </section>
-
-          <section className="projects" id="projects">
-            <div className="section-heading">
-              <div>
-                <p className="step-label">RECENT</p>
-                <h2>Projects</h2>
-              </div>
-              <span className="project-count">{projects.length}</span>
-            </div>
-
-            {projects.length === 0 ? (
-              <div className="empty-state">
-                <div className="empty-icon">✦</div>
-                <h3>No projects yet</h3>
-                <p>Your created videos will appear here.</p>
-              </div>
-            ) : (
-              <div className="project-list">
-                {projects.map((project) => (
-                  <article
-                    className={`project-card ${selectedId === project.id ? 'selected' : ''}`}
-                    key={project.id}
-                    onClick={() => setSelectedId(project.id)}
-                  >
-                    <div className="project-preview">
-                      <span>{project.title.slice(0, 1).toUpperCase()}</span>
-                    </div>
-                    <div className="project-info">
-                      <h3>{project.title}</h3>
-                      <p>{project.duration}s · {project.style}</p>
-                    </div>
-                    <button
-                      className="delete-button"
-                      type="button"
-                      aria-label={`Delete ${project.title}`}
-                      title="Delete project"
-                      disabled={deletingId === project.id}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        deleteProject(project.id)
-                      }}
-                    >
-                      {deletingId === project.id ? '…' : '×'}
-                    </button>
-                  </article>
-                ))}
-              </div>
-            )}
-
-            {selectedProject && (
-              <div className="project-detail" aria-live="polite">
-                <div className="project-detail-heading">
-                  <div>
-                    <span className="ready-badge">{selectedProject.status}</span>
-                    <h3>{selectedProject.title}</h3>
-                  </div>
-                </div>
-                <p>{selectedProject.script}</p>
-              </div>
-            )}
-          </section>
+          {activeView === 'workspace' && activeProject && (
+            <ProjectWorkspace
+              project={activeProject}
+              presets={presets}
+              onBack={() => setActiveView('projects')}
+              onRefresh={refreshProject}
+              onDelete={handleDeleteProject}
+              onDuplicate={handleDuplicateProject}
+              onNotify={notify}
+            />
+          )}
         </div>
       </section>
     </main>
   )
 }
-
-export default App

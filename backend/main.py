@@ -1,80 +1,45 @@
+from __future__ import annotations
 
-from datetime import datetime, timezone
-from uuid import uuid4
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from fastapi.staticfiles import StaticFiles
 
-app = FastAPI(
-    title="Rahasya AI Studio",
-    description="AI-powered Telugu video creation platform",
-    version="1.0.0"
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+from app.api.routes import api_router
+from app.core.config import settings
+from app.core.database import init_db
 
 
-class VideoProjectCreate(BaseModel):
-    title: str = Field(min_length=3, max_length=120)
-    script: str = Field(min_length=10, max_length=5000)
-    duration: int = Field(default=60, ge=15, le=180)
-    style: str = Field(default="cinematic", min_length=2, max_length=40)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings.ensure_directories()
+    init_db()
+    yield
 
 
-projects: dict[str, dict] = {}
+def create_app() -> FastAPI:
+    settings.ensure_directories()
+    init_db()
 
-@app.get("/")
-def home():
-    return {
-        "message": "Welcome to Rahasya AI Studio!",
-        "status": "Backend is running successfully"
-    }
+    application = FastAPI(
+        title=settings.app_name,
+        description=settings.app_description,
+        version=settings.app_version,
+        lifespan=lifespan,
+    )
 
-@app.get("/health")
-def health_check():
-    return {
-        "status": "UP"
-    }
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-
-@app.get("/api/projects")
-def list_projects():
-    return sorted(projects.values(), key=lambda item: item["created_at"], reverse=True)
-
-
-@app.post("/api/projects", status_code=201)
-def create_project(payload: VideoProjectCreate):
-    project_id = str(uuid4())
-    project = {
-        "id": project_id,
-        "title": payload.title,
-        "script": payload.script,
-        "duration": payload.duration,
-        "style": payload.style,
-        "status": "ready",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    projects[project_id] = project
-    return project
+    application.mount("/media", StaticFiles(directory=str(settings.media_dir)), name="media")
+    application.include_router(api_router)
+    return application
 
 
-@app.get("/api/projects/{project_id}")
-def get_project(project_id: str):
-    project = projects.get(project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    return project
-
-
-@app.delete("/api/projects/{project_id}", status_code=204)
-def delete_project(project_id: str):
-    project = projects.pop(project_id, None)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+app = create_app()
