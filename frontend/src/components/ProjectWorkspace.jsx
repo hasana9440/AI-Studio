@@ -15,6 +15,7 @@ const MOTIONS = [
 
 export default function ProjectWorkspace({
   project,
+  ffmpeg,
   presets,
   onBack,
   onRefresh,
@@ -86,6 +87,30 @@ export default function ProjectWorkspace({
   const scenes = project.scenes || []
   const isGenerating = project.status === 'generating'
 
+  const [options, setOptions] = useState({
+    resolution: 720, music_percent: 15, subtitles: false, font_size: 32,
+    position: 'bottom', quality: 'standard', allow_silence: false,
+  })
+  function changeOption(event) {
+    const { name, type, checked, value } = event.target
+    const next = type === 'checkbox' ? checked :
+      ['resolution', 'music_percent', 'font_size'].includes(name) ? Number(value) : value
+    setOptions((current) => ({ ...current, [name]: next }))
+  }
+
+  async function exportVideo(event) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      await api.render(project.id, options)
+      await onRefresh(project.id)
+    } catch (error) {
+      onNotify?.(error.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function handleGenerate(options = {}) {
     setBusy(true)
     try {
@@ -140,7 +165,7 @@ export default function ProjectWorkspace({
       mood: scene.mood,
       camera_motion: scene.camera_motion,
       duration: scene.duration,
-      regenerate_visual: true,
+      regenerate_visual: false,
     })
   }
 
@@ -274,10 +299,45 @@ export default function ProjectWorkspace({
         </div>
       </div>
 
+      <form className="offline-export" onSubmit={exportVideo}>
+        <div>
+          <strong>{ffmpeg ? 'Offline export' : 'FFmpeg unavailable'}</strong>
+          <p>Saved scenes only (script edits do not rebuild scenes) - No AI credits - {scenes.filter(s => s.audio_url).length}/{scenes.length} voice clips</p>
+          <p>{project.video_url ? 'MP4 ready' : ffmpeg ? 'No current MP4' : 'Install backend requirements and restart FastAPI.'}</p>
+        </div>
+        <label>Resolution
+          <select name="resolution" value={options.resolution} onChange={changeOption}>
+            <option value="360">360p preview</option><option value="720">720p</option><option value="1080">1080p</option>
+          </select>
+        </label>
+        <label>Quality
+          <select name="quality" value={options.quality} onChange={changeOption}>
+            <option value="standard">Standard</option><option value="high">High</option>
+          </select>
+        </label>
+        <label>Background {options.music_percent}%
+          <input type="range" name="music_percent" value={options.music_percent} onChange={changeOption} />
+        </label>
+        <label><input type="checkbox" name="allow_silence" checked={options.allow_silence} onChange={changeOption} /> Allow missing voices</label>
+        <label><input type="checkbox" name="subtitles" checked={options.subtitles} onChange={changeOption} /> Burn in captions</label>
+        {options.subtitles && <>
+          <label>Size {options.font_size}
+            <input type="range" min="18" max="52" name="font_size" value={options.font_size} onChange={changeOption} />
+          </label>
+          <label>Position
+            <select name="position" value={options.position} onChange={changeOption}>
+              <option value="bottom">Bottom</option><option value="top">Top</option>
+            </select>
+          </label>
+        </>}
+        <button type="submit" className="primary-sm-btn" disabled={!ffmpeg || busy || isGenerating || !scenes.length}>Export MP4</button>
+        {project.video_url && <a className="secondary-sm-btn" href={api.videoUrl(project.id)}>Download MP4</a>}
+      </form>
+
       {isGenerating && (
         <div className="pipeline-banner" aria-live="polite">
           <div className="pipeline-banner-top">
-            <strong>Generating your story…</strong>
+            <strong>{project.stage.startsWith('render_') ? 'Rendering offline' : 'Generating your story'}…</strong>
             <span>
               {project.stage.replace(/_/g, ' ')} · {project.progress}%
             </span>
@@ -324,7 +384,7 @@ export default function ProjectWorkspace({
         ))}
       </div>
 
-      {tab === 'player' && <StudioPlayer project={project} />}
+      {tab === 'player' && <StudioPlayer key={project.id + project.video_url} project={project} />}
 
       {tab === 'storyboard' && (
         <div className="storyboard-tab">

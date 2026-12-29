@@ -5,6 +5,8 @@ import time
 import traceback
 from uuid import uuid4
 
+from app.models.schemas import RenderRequest
+from app.services.render_service import render, RenderError
 from app.core.config import settings
 from app.core.database import get_connection
 from app.services.media_service import (
@@ -12,7 +14,6 @@ from app.services.media_service import (
     render_scene_image,
     synthesize_ambient_audio,
     synthesize_scene_voiceover_result,
-    try_compile_mp4,
 )
 from app.services.project_service import (
     get_project_detail,
@@ -35,6 +36,7 @@ def _update_progress(
     log_line: str = "",
     error_message: str | None = None,
     completed: bool = False,
+    job_failed: bool = False,
 ) -> None:
     now = utc_now_iso()
     with get_connection() as conn:
@@ -55,7 +57,7 @@ def _update_progress(
                     completed_at = ?
                 WHERE id = ?
                 """,
-                (status, progress, stage, log_line, log_line, now, job_id),
+                ("failed" if job_failed else status, progress, stage, log_line, log_line, now, job_id),
             )
         else:
             conn.execute(
@@ -166,7 +168,7 @@ def run_generation_pipeline(
             )
 
         audio_url = project.get("audio_url")
-        video_url = project.get("video_url")
+        video_url = None
 
         warning_message: str | None = None
         if not visuals_only:
@@ -251,27 +253,7 @@ def run_generation_pipeline(
             )
             srt = build_srt_captions(scenes)
 
-            _update_progress(
-                project_id,
-                job_id,
-                status="generating",
-                progress=93,
-                stage="assembling_video",
-                log_line="Finalizing video output bundle...",
-            )
-            mp4_path = try_compile_mp4(
-                project_id,
-                scenes,
-                audio_path,
-                aspect_ratio=project.get("aspect_ratio", "16:9"),
-            )
-            if mp4_path is not None:
-                video_url = f"/media/{project_id}/{mp4_path.name}?v={stamp}"
-                finish_log = "MP4 video encoded successfully via ffmpeg."
-            else:
-                finish_log = (
-                    f"Interactive storyboard player ready with {voice_count} synced voiceover clip(s)."
-                )
+            finish_log = f"Storyboard ready with {voice_count} voice clips. Use Export MP4."
         else:
             total_synced_dur = int(project["duration"])
             srt = build_srt_captions(scenes)
@@ -283,7 +265,7 @@ def run_generation_pipeline(
                 UPDATE projects
                 SET thumbnail_url = COALESCE(?, thumbnail_url),
                     audio_url = COALESCE(?, audio_url),
-                    video_url = COALESCE(?, video_url),
+                    video_url = ?,
                     duration = ?,
                     captions_srt = ?,
                     updated_at = ?
@@ -327,14 +309,59 @@ def run_generation_pipeline(
             _active_threads.pop(project_id, None)
 
 
+def _export(project_id: str, options: RenderRequest):
+    job_id = str(uuid4())
+
+    def progress(percent, stage):
+        _update_progress(project_id, job_id, status="generating", progress=percent,
+                         stage=stage, log_line=stage.replace("_", " "))
+
+    try:
+        with get_connection() as conn:
+            conn.execute(
+                """INSERT INTO generation_jobs (id, project_id, status, progress, stage, log, started_at)
+                   VALUES (?, ?, 'generating', 5, 'render_queued', 'Offline MP4 export', ?)""",
+                (job_id, project_id, utc_now_iso()),
+            )
+        project = get_project_detail(project_id)
+        url, missing = render(project, options, progress)
+        warning = "Silent scenes " + ", ".join(missing) if missing else None
+        with get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+            current_scenes = conn.execute(
+                "SELECT * FROM scenes WHERE project_id=? ORDER BY scene_index", (project_id,)
+            ).fetchall()
+            if (not current or any(current[k] != project[k] for k in
+                                   ("script", "aspect_ratio", "audio_url", "duration"))
+                    or [dict(row) for row in current_scenes] != project["scenes"]):
+                raise RenderError("Storyboard changed during export. Export again.")
+            conn.execute("UPDATE projects SET video_url=?, captions_srt=? WHERE id=?",
+                         (url, build_srt_captions(project["scenes"]), project_id))
+        _update_progress(project_id, job_id, status="ready", progress=100,
+                         stage="render_complete", log_line="MP4 ready", completed=True,
+                         error_message=warning)
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, RenderError) else "Check available disk space and media permissions."
+        _update_progress(project_id, job_id, status="ready", progress=0,
+                         stage="render_failed", log_line=message, completed=True, job_failed=True,
+                         error_message="MP4 unavailable. " + message)
+    finally:
+        with _lock:
+            _active_threads.pop(project_id, None)
+
+
 def start_generation_job(
     project_id: str,
     *,
     rebuild_scenes: bool = False,
     visuals_only: bool = False,
+    options: RenderRequest | None = None,
 ) -> bool:
     with _lock:
         existing = _active_threads.get(project_id)
+        if options and any(t.is_alive() and t.name.startswith("mp4-") for t in _active_threads.values()):
+            return False
         if existing is not None and existing.is_alive():
             return False
 
@@ -343,19 +370,19 @@ def start_generation_job(
             conn.execute(
                 """
                 UPDATE projects
-                SET status = 'generating', progress = 5, stage = 'queued',
+                SET status = 'generating', progress = 5, stage = ?, video_url = NULL,
                     error_message = NULL, updated_at = ?
                 WHERE id = ?
                 """,
-                (utc_now_iso(), project_id),
+                ("render_queued" if options else "queued", utc_now_iso(), project_id),
             )
 
         thread = threading.Thread(
-            target=run_generation_pipeline,
+            target=_export if options else run_generation_pipeline,
             args=(project_id,),
-            kwargs={"rebuild_scenes": rebuild_scenes, "visuals_only": visuals_only},
+            kwargs={"options": options} if options else {"rebuild_scenes": rebuild_scenes, "visuals_only": visuals_only},
             daemon=True,
-            name=f"rahasya-gen-{project_id[:8]}",
+            name=f"mp4-{project_id[:8]}" if options else f"rahasya-gen-{project_id[:8]}",
         )
         _active_threads[project_id] = thread
         thread.start()

@@ -70,6 +70,16 @@ class SceneReorderRequest(BaseModel):
     scene_ids: list[str] = Field(min_length=1)
 
 
+class RenderRequest(BaseModel):
+    resolution: Literal[360, 720, 1080] = 720
+    quality: Literal["standard", "high"] = "standard"
+    music_percent: int = Field(default=15, ge=0, le=100)
+    subtitles: bool = False
+    font_size: int = Field(default=32, ge=18, le=52)
+    position: Literal["top", "bottom"] = "bottom"
+    allow_silence: bool = False
+
+
 class GenerateRequest(BaseModel):
     rebuild_scenes: bool = Field(default=False)
     visuals_only: bool = Field(default=False)

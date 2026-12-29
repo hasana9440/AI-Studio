@@ -8,13 +8,20 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import api_router
 from app.core.config import settings
-from app.core.database import init_db
+from app.core.database import get_connection, init_db
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings.ensure_directories()
     init_db()
+    # Single-worker desktop app. Render threads cannot survive a process restart.
+    with get_connection() as conn:
+        conn.execute("""UPDATE projects SET status='ready', progress=0, video_url=NULL,
+                        stage='render_failed', error_message='MP4 export interrupted. Export again.'
+                        WHERE status='generating' AND stage LIKE 'render_%'""")
+        conn.execute("""UPDATE generation_jobs SET status='failed', stage='render_failed',
+                        completed_at=CURRENT_TIMESTAMP WHERE status='generating' AND stage LIKE 'render_%'""")
     yield
 
 

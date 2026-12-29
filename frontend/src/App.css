@@ -1670,3 +1670,28 @@ select:focus {
     grid-template-columns: 1fr;
   }
 }
+
+.offline-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  margin-block: 16px;
+  border: 1px solid #473562;
+  border-radius: 14px;
+  background: #16111f;
+  color: #ece4ff;
+  font-size: 13px;
+  accent-color: #b182ff;
+}
+.offline-export p { margin: 4px 0 0; color: #c2b6d8; }
+.offline-export select, .offline-export input[type=range] {
+  display: block;
+  margin-top: 6px;
+  width: 115px;
+  color: inherit;
+  background: #211935;
+  border-radius: 6px;
+  padding: 4px;
+}

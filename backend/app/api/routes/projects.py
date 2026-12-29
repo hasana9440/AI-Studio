@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.models.schemas import (
     GenerateRequest,
+    RenderRequest,
     ProjectCreate,
     ProjectDetailResponse,
     ProjectStatusResponse,
@@ -16,6 +17,8 @@ from app.models.schemas import (
     SceneResponse,
     SceneUpdate,
 )
+from fastapi.responses import FileResponse
+from app.services.render_service import asset
 from app.services import project_service
 from app.services.pipeline_service import start_generation_job
 
@@ -97,6 +100,28 @@ def generate_project(project_id: str, payload: GenerateRequest | None = None):
     )
     updated = project_service.get_project_detail(project_id)
     return updated  # type: ignore[return-value]
+
+
+@router.post("/{project_id}/render", status_code=202)
+def render_video(project_id: str, payload: RenderRequest):
+    project = get_project(project_id)
+    if not project["scenes"]:
+        raise HTTPException(409, "Save storyboard scenes before exporting.")
+    if not start_generation_job(project_id, options=payload):
+        raise HTTPException(409, "An export or project job is already running. Try again when it finishes.")
+    return get_project_status(project_id)
+
+
+@router.get("/{project_id}/video")
+def download_video(project_id: str):
+    project = get_project(project_id)
+    path = asset(project_id, project["video_url"], "mp4")
+    if not path:
+        raise HTTPException(404, "Export MP4 first.")
+    return FileResponse(path, media_type="video/mp4", headers={
+        "Content-Disposition": _attachment_header(project["title"], "mp4", project_id),
+        "Cache-Control": "no-store",
+    })
 
 
 @router.get("/{project_id}/status", response_model=ProjectStatusResponse)

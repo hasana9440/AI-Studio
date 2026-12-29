@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import shutil
 import time
+import subprocess
+from functools import lru_cache
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,6 +29,29 @@ def _load_dotenv_if_present(env_path: Path) -> None:
 
 
 _load_dotenv_if_present(BASE_DIR / ".env")
+
+
+@lru_cache
+def find_ffmpeg() -> str | None:
+    binary = os.getenv("FFMPEG_PATH") or shutil.which("ffmpeg")
+    if not binary:
+        try:
+            from imageio_ffmpeg import get_ffmpeg_exe
+            binary = get_ffmpeg_exe()
+        except (ImportError, RuntimeError, OSError):
+            # The existing Windows launcher may use system Python.
+            binaries = BASE_DIR / "venv/Lib/site-packages/imageio_ffmpeg/binaries"
+            binary = next((str(p) for p in binaries.glob("ffmpeg*.exe")), None)
+            if not binary:
+                return None
+    try:
+        path = shutil.which(binary)
+        if path:
+            subprocess.run([path, "-version"], capture_output=True, timeout=8, check=True)
+            return str(Path(path).resolve())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
 
 
 @dataclass(frozen=True)
@@ -71,11 +96,11 @@ class Settings:
         default_factory=lambda: os.getenv("POLLINATIONS_API_KEY", "").strip()
     )
     enable_pollinations: bool = field(
-        default_factory=lambda: os.getenv("ENABLE_POLLINATIONS", "true").lower() == "true"
+        default_factory=lambda: os.getenv("ENABLE_POLLINATIONS", "false").lower() == "true"
     )
 
     ffmpeg_path: str | None = field(
-        default_factory=lambda: os.getenv("FFMPEG_PATH") or shutil.which("ffmpeg")
+        default_factory=find_ffmpeg
     )
 
     started_at: float = field(default_factory=time.time)
@@ -111,4 +136,9 @@ class Settings:
         }
 
 
-settings = Settings()
+# A key left in a legacy .env must never enable network spending by itself.
+if os.getenv("ENABLE_EXTERNAL_AI", "false").lower() == "true":
+    settings = Settings()
+else:
+    settings = Settings(openai_api_key="", gemini_api_key="", elevenlabs_api_key="",
+                        pollinations_api_key="", enable_pollinations=False)

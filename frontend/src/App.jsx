@@ -112,13 +112,13 @@ export default function App() {
           const st = await api.getProjectStatus(activeProject.id)
           if (st.status !== 'generating') {
             await refreshProject(activeProject.id)
-            api.credits(true).then(setCredits).catch(() => {})
+            if (!st.stage.startsWith('render_')) api.credits(true).then(setCredits).catch(() => {})
             if (st.status === 'ready' && st.error_message) {
               notify(`Completed with warning: ${st.error_message}`, 'error')
             } else {
               notify(
                 st.status === 'ready'
-                  ? 'Your video studio bundle is ready!'
+                  ? (st.video_url ? 'MP4 ready for download' : 'Storyboard ready')
                   : `Generation failed: ${st.error_message || 'Unknown error'}`,
                 st.status === 'ready' ? 'success' : 'error'
               )
@@ -330,6 +330,7 @@ export default function App() {
           {activeView === 'workspace' && activeProject && (
             <ProjectWorkspace
               project={activeProject}
+              ffmpeg={health?.capabilities?.ffmpeg_available}
               presets={presets}
               onBack={() => setActiveView('projects')}
               onRefresh={refreshProject}

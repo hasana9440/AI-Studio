@@ -91,6 +91,10 @@ export const api = {
       method: 'POST',
     }),
 
+  render: (id, options) => request('/api/projects/' + id + '/render', {
+    method: 'POST', body: JSON.stringify(options),
+  }),
+  videoUrl: (id) => API_URL + '/api/projects/' + id + '/video',
   captionsUrl: (projectId) => `${API_URL}/api/projects/${projectId}/captions`,
   exportUrl: (projectId) => `${API_URL}/api/projects/${projectId}/export`,
 }

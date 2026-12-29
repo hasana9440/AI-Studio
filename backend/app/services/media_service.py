@@ -6,7 +6,7 @@ import math
 import random
 import shutil
 import struct
-import subprocess
+from uuid import uuid4
 import time
 import wave
 from pathlib import Path
@@ -337,7 +337,7 @@ def render_scene_image(
     if output_path is None:
         out_dir = settings.media_dir / project_id
         out_dir.mkdir(parents=True, exist_ok=True)
-        output_path = out_dir / f"scene_{scene_index:02d}.png"
+        output_path = out_dir / f"scene_{scene_index:02d}_{uuid4().hex}.png"
     else:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -548,7 +548,7 @@ def _parse_elevenlabs_error(resp: httpx.Response) -> dict[str, str]:
             "code": "quota_exceeded",
             "message": (
                 "ElevenLabs voiceover credit limit reached — generated ambient soundtrack only. "
-                "Top up credits or update ELEVENLABS_API_KEY in backend/.env."
+                "You can still export saved narration offline."
             ),
             "detail": detail_msg,
         }
@@ -594,7 +594,7 @@ def synthesize_scene_voiceover_result(
     scene_index = int(scene.get("scene_index", 0))
     out_dir = settings.media_dir / project_id
     out_dir.mkdir(parents=True, exist_ok=True)
-    output_path = out_dir / f"voice_{scene_index:02d}.mp3"
+    output_path = out_dir / f"voice_{scene_index:02d}_{uuid4().hex}.mp3"
 
     voice_id = _ELEVENLABS_VOICE_MAP.get(voice, settings.elevenlabs_voice_id)
     model_id = settings.elevenlabs_model_id or "eleven_v3"
@@ -704,7 +704,7 @@ def get_elevenlabs_credits(force_refresh: bool = False) -> dict[str, Any]:
             pct = round((remaining / limit) * 100, 1) if limit > 0 else 0.0
             if limit > 0 and remaining <= 0:
                 status = "exhausted"
-                msg = "ElevenLabs voiceover credits are exhausted. Top up or update your API key."
+                msg = "ElevenLabs voiceover credits are exhausted. Saved narration remains available offline."
             elif limit > 0 and pct < 20.0:
                 status = "low"
                 msg = f"Low ElevenLabs credits: {remaining:,} of {limit:,} characters left."
@@ -780,6 +780,8 @@ def synthesize_ambient_audio(
     out_dir = settings.media_dir / project_id
     out_dir.mkdir(parents=True, exist_ok=True)
     output_path = out_dir / "soundtrack.wav"
+    if output_path.exists():
+        output_path = out_dir / f"soundtrack_{uuid4().hex}.wav"
 
     # Subtle voice-profile warmth tuning
     pitch_mult = {
@@ -842,127 +844,6 @@ def synthesize_ambient_audio(
         wf.writeframes(bytes(total_frames))
 
     return output_path
-
-
-def try_compile_mp4(
-    project_id: str,
-    scenes: list[dict[str, Any]],
-    audio_path: Path,
-    aspect_ratio: str = "16:9",
-) -> Path | None:
-    if not settings.ffmpeg_path:
-        return None
-
-    out_dir = settings.media_dir / project_id
-    output_mp4 = out_dir / "video.mp4"
-    width, height = ASPECT_DIMENSIONS.get(aspect_ratio, (1280, 720))
-
-    # First attempt: per-scene Ken Burns zoompan segments joined together
-    segment_paths: list[Path] = []
-    fps = 24
-    try:
-        for scene in scenes:
-            scene_index = int(scene.get("scene_index", 0))
-            img_path = out_dir / f"scene_{scene_index:02d}.png"
-            if not img_path.is_file():
-                continue
-            dur = max(1.0, float(scene.get("duration", 6.0)))
-            frames = max(fps, int(round(dur * fps)))
-            seg_path = out_dir / f"seg_{scene_index:02d}.mp4"
-            motion = str(scene.get("camera_motion", "slow-zoom-in"))
-            if motion == "slow-zoom-out":
-                zoom_expr = f"if(eq(on,1),1.12,max(1.0,zoom-0.12/{frames}))"
-            else:
-                zoom_expr = f"min(zoom+0.10/{frames},1.10)"
-
-            seg_cmd = [
-                settings.ffmpeg_path,
-                "-y",
-                "-loop", "1",
-                "-i", str(img_path),
-                "-vf",
-                f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={fps}",
-                "-t", f"{dur:.2f}",
-                "-c:v", "libx264",
-                "-pix_fmt", "yuv420p",
-                "-an",
-                str(seg_path),
-            ]
-            subprocess.run(seg_cmd, check=True, capture_output=True, timeout=120)
-            if seg_path.is_file():
-                segment_paths.append(seg_path)
-
-        if segment_paths:
-            seg_list = out_dir / "segments.txt"
-            seg_lines = [
-                f"file '{str(p).replace(chr(92), '/')}'"
-                for p in segment_paths
-            ]
-            seg_list.write_text("\n".join(seg_lines) + "\n", encoding="utf-8")
-            join_cmd = [
-                settings.ffmpeg_path,
-                "-y",
-                "-f", "concat",
-                "-safe", "0",
-                "-i", str(seg_list),
-                "-i", str(audio_path),
-                "-c:v", "copy",
-                "-c:a", "aac",
-                "-shortest",
-                "-movflags", "+faststart",
-                str(output_mp4),
-            ]
-            subprocess.run(join_cmd, check=True, capture_output=True, timeout=180)
-            for seg in segment_paths:
-                seg.unlink(missing_ok=True)
-            seg_list.unlink(missing_ok=True)
-            if output_mp4.is_file():
-                return output_mp4
-    except Exception:
-        for seg in segment_paths:
-            seg.unlink(missing_ok=True)
-
-    # Fallback: simple concat demuxer
-    concat_file = out_dir / "concat.txt"
-    lines: list[str] = []
-    last_img: Path | None = None
-    for scene in scenes:
-        scene_index = int(scene.get("scene_index", 0))
-        img_path = out_dir / f"scene_{scene_index:02d}.png"
-        if not img_path.is_file():
-            continue
-        dur = max(1.0, float(scene.get("duration", 6.0)))
-        escaped = str(img_path).replace("\\", "/").replace("'", "'\\''")
-        lines.append(f"file '{escaped}'")
-        lines.append(f"duration {dur:.2f}")
-        last_img = img_path
-
-    if not lines or last_img is None:
-        return None
-
-    escaped_last = str(last_img).replace("\\", "/").replace("'", "'\\''")
-    lines.append(f"file '{escaped_last}'")
-    concat_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    cmd = [
-        settings.ffmpeg_path,
-        "-y",
-        "-f", "concat",
-        "-safe", "0",
-        "-i", str(concat_file),
-        "-i", str(audio_path),
-        "-c:v", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        "-shortest",
-        "-movflags", "+faststart",
-        str(output_mp4),
-    ]
-    try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=180)
-        return output_mp4 if output_mp4.is_file() else None
-    except Exception:
-        return None
 
 
 def delete_project_media(project_id: str) -> None:

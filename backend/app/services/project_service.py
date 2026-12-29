@@ -4,11 +4,10 @@ import io
 import json
 import zipfile
 from datetime import datetime, timezone
-from pathlib import Path
+from app.services.render_service import asset
 from typing import Any
 from uuid import uuid4
 
-from app.core.config import settings
 from app.core.database import get_connection
 from app.services.media_service import delete_project_media, render_scene_image
 from app.services.script_service import build_srt_captions
@@ -20,6 +19,12 @@ def utc_now_iso() -> str:
 
 def _row_to_dict(row: Any) -> dict[str, Any]:
     return dict(row) if row is not None else {}
+
+
+def _hide_missing_video(item: dict[str, Any]) -> dict[str, Any]:
+    if item.get("video_url") and not asset(item["id"], item["video_url"], "mp4"):
+        item["video_url"] = None
+    return item
 
 
 def list_projects(
@@ -56,7 +61,7 @@ def list_projects(
     for row in rows:
         item = _row_to_dict(row)
         item.pop("captions_srt", None)
-        result.append(item)
+        result.append(_hide_missing_video(item))
     return result
 
 
@@ -78,7 +83,7 @@ def get_project_detail(project_id: str) -> dict[str, Any] | None:
         project["scenes"] = scenes
         project["scene_count"] = len(scenes)
         project["latest_job"] = _row_to_dict(job_row) if job_row else None
-        return project
+        return _hide_missing_video(project)
 
 
 def get_project_status(project_id: str) -> dict[str, Any] | None:
@@ -95,7 +100,7 @@ def get_project_status(project_id: str) -> dict[str, Any] | None:
             """,
             (project_id,),
         ).fetchone()
-    return _row_to_dict(row) if row else None
+    return _hide_missing_video(_row_to_dict(row)) if row else None
 
 
 def create_project(
@@ -142,6 +147,7 @@ def update_project(project_id: str, updates: dict[str, Any]) -> dict[str, Any] |
     if not filtered:
         return get_project_detail(project_id)
 
+    filtered["video_url"] = None
     filtered["updated_at"] = utc_now_iso()
     set_clause = ", ".join(f"{k} = ?" for k in filtered)
     values = list(filtered.values()) + [project_id]
@@ -230,12 +236,12 @@ def _refresh_project_captions(conn: Any, project_id: str) -> None:
     total_dur = max(15, min(180, round(sum(float(s["duration"]) for s in scenes)))) if scenes else None
     if total_dur is not None:
         conn.execute(
-            "UPDATE projects SET captions_srt = ?, duration = ?, updated_at = ? WHERE id = ?",
+            "UPDATE projects SET video_url = NULL, captions_srt = ?, duration = ?, updated_at = ? WHERE id = ?",
             (srt, total_dur, utc_now_iso(), project_id),
         )
     else:
         conn.execute(
-            "UPDATE projects SET captions_srt = ?, updated_at = ? WHERE id = ?",
+            "UPDATE projects SET video_url = NULL, captions_srt = ?, updated_at = ? WHERE id = ?",
             (srt, utc_now_iso(), project_id),
         )
 
@@ -333,6 +339,9 @@ def update_scene(project_id: str, scene_id: str, payload: dict[str, Any]) -> dic
     allowed = {"title", "narration", "visual_prompt", "camera_motion", "mood", "duration"}
     filtered = {k: v for k, v in payload.items() if k in allowed and v is not None}
     if filtered:
+        original = next((s for s in project["scenes"] if s["id"] == scene_id), None)
+        if original and filtered.get("narration", original["narration"]) != original["narration"]:
+            filtered["audio_url"] = None
         filtered["updated_at"] = utc_now_iso()
         set_clause = ", ".join(f"{k} = ?" for k in filtered)
         values = list(filtered.values()) + [scene_id, project_id]
@@ -372,6 +381,7 @@ def update_scene(project_id: str, scene_id: str, payload: dict[str, Any]) -> dic
                 "UPDATE scenes SET image_url = ?, updated_at = ? WHERE id = ?",
                 (image_url, utc_now_iso(), scene_id),
             )
+            conn.execute("UPDATE projects SET video_url=NULL WHERE id=?", (project_id,))
             if scene["scene_index"] == 0:
                 conn.execute(
                     "UPDATE projects SET thumbnail_url = ?, updated_at = ? WHERE id = ?",
@@ -462,7 +472,8 @@ def build_project_export_zip(project_id: str) -> tuple[bytes, str] | None:
     if project is None:
         return None
 
-    media_dir: Path = settings.media_dir / project_id
+    project.pop("latest_job", None)
+    project.pop("error_message", None)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
@@ -473,15 +484,13 @@ def build_project_export_zip(project_id: str) -> tuple[bytes, str] | None:
         if project.get("captions_srt"):
             zf.writestr("captions.srt", project["captions_srt"])
 
-        if media_dir.is_dir():
-            for file_path in sorted(media_dir.iterdir()):
-                if file_path.is_file() and file_path.suffix.lower() in (
-                    ".png",
-                    ".wav",
-                    ".mp4",
-                    ".srt",
-                ):
-                    zf.write(file_path, arcname=f"media/{file_path.name}")
+        refs = [(project.get("audio_url"), "wav"), (project.get("video_url"), "mp4")]
+        for scene in project["scenes"]:
+            refs.extend([(scene["image_url"], "png"), (scene["audio_url"], "mp3")])
+        for url, ext in dict.fromkeys(refs):
+            path = asset(project_id, url, ext)
+            if path:
+                zf.write(path, arcname=f"media/{path.name}")
 
     ascii_name = "".join(
         ch if ch.isascii() and (ch.isalnum() or ch in ("-", "_")) else "_"

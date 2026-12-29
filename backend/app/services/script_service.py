@@ -429,7 +429,7 @@ def build_srt_captions(scenes: list[dict[str, Any]]) -> str:
         chunk_dur = duration / len(chunks)
         for chunk in chunks:
             start = cursor
-            end = cursor + max(0.8, chunk_dur - 0.12)
+            end = cursor + max(chunk_dur * 0.9, chunk_dur - 0.12)
             blocks.append(
                 f"{cue_num}\n"
                 f"{_format_srt_timestamp(start)} --> {_format_srt_timestamp(end)}\n"

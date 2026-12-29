@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffectEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { resolveMediaUrl } from '../api'
 
 function formatTime(seconds) {
@@ -9,7 +9,7 @@ function formatTime(seconds) {
 }
 
 export default function StudioPlayer({ project }) {
-  const scenes = project.scenes || []
+  const scenes = useMemo(() => project.scenes || [], [project.scenes])
   const timeline = useMemo(() => {
     let cursor = 0
     return scenes.map((scene) => {
@@ -37,12 +37,6 @@ export default function StudioPlayer({ project }) {
   const audioRef = useRef(null)
   const voiceAudioRef = useRef(null)
   const lastTickRef = useRef(null)
-
-  useEffect(() => {
-    setPlaying(false)
-    setElapsed(0)
-    setMode(project.video_url ? 'mp4' : 'storyboard')
-  }, [project.id, project.video_url])
 
   useEffect(() => {
     if (!playing || mode !== 'storyboard' || totalDuration <= 0) {
@@ -85,6 +79,8 @@ export default function StudioPlayer({ project }) {
 
   const activeScene = activeIndex >= 0 ? timeline[activeIndex] : null
 
+  const currentOffset = useEffectEvent(() => Math.max(0, elapsed - (activeScene?.start || 0)))
+
   useEffect(() => {
     const audio = audioRef.current
     const voiceAudio = voiceAudioRef.current
@@ -105,7 +101,7 @@ export default function StudioPlayer({ project }) {
       voiceAudio.muted = muted
       voiceAudio.volume = 1.0
       if (playing && mode === 'storyboard' && activeScene?.audio_url) {
-        const offset = Math.max(0, elapsed - (activeScene?.start || 0))
+        const offset = currentOffset()
         if (Math.abs(voiceAudio.currentTime - offset) > 0.6) {
           voiceAudio.currentTime = offset
         }
@@ -116,7 +112,7 @@ export default function StudioPlayer({ project }) {
         voiceAudio.pause()
       }
     }
-  }, [playing, muted, mode, activeScene?.id, activeScene?.audio_url])
+  }, [playing, muted, mode, activeScene?.id, activeScene?.audio_url, activeScene?.start])
 
   function seekTo(seconds) {
     const clamped = Math.max(0, Math.min(totalDuration, seconds))
@@ -374,7 +370,7 @@ export default function StudioPlayer({ project }) {
               <p className="player-mode-note">
                 {project.scenes?.some((s) => s.audio_url)
                   ? 'Playing interactive storyboard with voiceover narration, ambient soundtrack & Telugu captions.'
-                  : 'Playing interactive storyboard with ambient soundtrack & Telugu captions. Add an ELEVENLABS_API_KEY in backend/.env for spoken Telugu narration, and install ffmpeg for standalone .mp4 export.'}
+                  : 'Playing interactive storyboard with ambient soundtrack & Telugu captions. No saved narration. Enable Allow missing voices to export with background audio only.'}
               </p>
             )}
           </div>
