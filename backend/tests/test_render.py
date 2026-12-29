@@ -68,8 +68,12 @@ def check(saved=False):
         (tmp/"partial.mp4").touch()
         assert not asset(pid, "/media/"+pid+"/../secret.mp3", "mp3")
 
-        def export():
-            response = client.post(base+"/render", json={"resolution":720 if saved else 360, "subtitles":True})
+        cinematic = dict(motion="gentle", grade="moonlight", transition="dissolve",
+                         transition_seconds=.6, dust=True, fog=True, vignette=True,
+                         grain=True, light=True, whoosh=True)
+
+        def export(**effects):
+            response = client.post(base+"/render", json={"resolution":720 if saved else 360, "subtitles":True, **effects})
             assert response.status_code == 202, response.text
             for _ in range(2400):
                 state = client.get(base+"/status").json()
@@ -78,7 +82,7 @@ def check(saved=False):
                 time.sleep(.25)
             raise AssertionError("Export timeout")
 
-        state = export()
+        state = export(**cinematic) if saved else export()
         assert state["video_url"] and state["progress"] == 100, state
         video = client.get(base+"/video")
         assert "attachment" in video.headers["content-disposition"]
@@ -125,13 +129,28 @@ def check(saved=False):
             ids = [s["id"] for s in scenes][::-1]
             assert client.post(base+"/scenes/reorder", json={"scene_ids":ids}).is_success
             assert client.get(base+"/video").status_code == 404
-            assert export()["video_url"]
+            assert export(**cinematic)["video_url"]
             reordered = client.get(base+"/video").content
             (tmp/"second.mp4").write_bytes(reordered)
             second = decode("second.mp4")
             # The second tone (681 Hz) should now come first.
             crossings = sum(x < 0 <= y for x, y in zip(second[:7200], second[1:7201]))
             assert 580 < crossings < 650, crossings
+            def pixels(path):
+                raw = run(tmp, "frames", "-i", path, "-vf", "scale=16:16", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+                assert len(raw) == round(4.2*24)*768, len(raw)
+                return [tuple(raw[i+408:i+411]) for i in range(0, len(raw), 768)]
+
+            colors = pixels("second.mp4")
+            assert colors[50][2] > colors[50][0], colors[50]
+            assert min(colors[57][0], colors[57][2]) > 45, colors[57]
+            assert colors[65][0] > colors[65][2], colors[65]
+            assert export(transition="black", grade="amber", motion="dramatic")["video_url"]
+            (tmp/"fade.mp4").write_bytes(client.get(base+"/video").content)
+            fade = pixels("fade.mp4")
+            assert max(fade[50]) < 12 and max(fade[40]) > 120
+            for invalid in [{"transition_seconds":5}, {"grade":"bad"}, {"motion":"invalid"}]:
+                assert client.post(base+"/render", json=invalid).status_code == 422
         (tmp/"voice_99.mp3").rename(tmp/"backup.mp3")
         failed = export()
         assert "Missing narration" in failed["error_message"] and not failed["video_url"]

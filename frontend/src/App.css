@@ -1686,6 +1686,18 @@ select:focus {
   accent-color: #b182ff;
 }
 .offline-export p { margin: 4px 0 0; color: #c2b6d8; }
+.cinema-options { flex: 1 0 100%; border-block: 1px solid #473562; padding-block: 12px; }
+.cinema-options summary { cursor: pointer; font-weight: 600; }
+.cinema-options summary span { display: inline-block; margin-left: 10px; color: #c8a9fc; font-weight: 400; }
+.cinema-options fieldset, .cinema-presets, .cinema-layers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: center;
+  flex-basis: 100%;
+}
+.cinema-options fieldset { margin: 14px 0 0; padding: 0; border: 0; min-width: 0; }
+.cinema-layers label { cursor: pointer; display: flex; align-items: center; gap: 4px; }
 .offline-export select, .offline-export input[type=range] {
   display: block;
   margin-top: 6px;

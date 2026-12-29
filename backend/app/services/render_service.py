@@ -9,9 +9,9 @@ from uuid import uuid4
 
 from app.core.config import settings
 from app.models.schemas import RenderRequest
+from app.services.cinematic import FPS, scene_filters, transition_audio
 from app.services.script_service import build_srt_captions
 
-FPS = 24
 RATE = 48000
 
 
@@ -54,24 +54,6 @@ def run(directory, step, *args):
             raise RenderError("Subtitle rendering failed. Use FFmpeg with libass or disable subtitles.")
         raise RenderError(f"{step} failed. Check media and disk space. {log.strip()[-300:]}")
     return result.stdout
-
-
-def camera(motion, frames, w, h):
-    t = f"(on/{max(1, frames-1)})"
-    z, x, y = f"1+0.12*{t}", "0.5", "0.5"
-    if motion == "slow-zoom-out":
-        z = f"1.12-0.12*{t}"
-    elif motion.startswith("pan-"):
-        z, x = "1.15", t if motion == "pan-right" else f"(1-{t})"
-    elif motion == "tilt-up":
-        z, y = "1.15", f"(1-{t})"
-    elif motion == "static-pulse":
-        z = f"1+0.02*sin(PI*{t})"
-    elif motion == "ken-burns":
-        x = t
-    return (f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,"
-            f"format=yuv444p,zoompan=z='{z}':x='(iw-iw/zoom)*{x}':y='(ih-ih/zoom)*{y}'"
-            f":d={frames}:s={w}x{h}:fps={FPS},format=yuv420p")
 
 
 def subtitle_filter(tmp, scene, options, width, height):
@@ -136,10 +118,13 @@ def render(project, options: RenderRequest, progress):
                 elapsed += scene["duration"]
                 frames = round(elapsed * FPS) - frames_done
                 frames_done += frames
-                track.write(voice_pcm(tmp, voice, frames * RATE // FPS, f"Scene {i}"))
-                filters = camera(scene["camera_motion"], frames, w, h)
-                filters += subtitle_filter(tmp, scene, options, w, h)
-                run(tmp, f"Scene {i} video", "-i", image, "-vf", filters, "-frames:v", str(frames),
+                pcm = voice_pcm(tmp, voice, frames * RATE // FPS, f"Scene {i}")
+                if i > 1 and options.whoosh:
+                    pcm = transition_audio(pcm, RATE, min(frames // 2, round(options.transition_seconds * FPS)))
+                track.write(pcm)
+                captions = subtitle_filter(tmp, scene, options, w, h)
+                filters = scene_filters(tmp, inputs, i-1, frames, w, h, options, captions)
+                run(tmp, f"Scene {i} video", *filters, "-frames:v", str(frames),
                     "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
                     "-crf", "19" if options.quality == "high" else "23", f"{i}.mp4")
                 playlist.write(f"file '{i}.mp4'\n")

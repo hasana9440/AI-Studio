@@ -86,7 +86,7 @@ export default function StudioPlayer({ project }) {
     const voiceAudio = voiceAudioRef.current
     if (audio) {
       audio.muted = muted
-      audio.volume = activeScene?.audio_url ? 0.35 : 0.95
+      audio.volume = activeScene?.audio_url ? 0.05 : 0.95
       if (playing && mode === 'storyboard') {
         if (audio.paused) {
           audio.play().catch((err) => {
@@ -146,7 +146,7 @@ export default function StudioPlayer({ project }) {
       const audio = audioRef.current
       if (audio) {
         audio.muted = muted
-        audio.volume = activeScene?.audio_url ? 0.35 : 0.95
+        audio.volume = activeScene?.audio_url ? 0.05 : 0.95
         try {
           if (Number.isFinite(audio.duration) && audio.duration > 0) {
             audio.currentTime = Math.min(startAt, audio.duration)

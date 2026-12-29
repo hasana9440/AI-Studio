@@ -71,9 +71,19 @@ class SceneReorderRequest(BaseModel):
 
 
 class RenderRequest(BaseModel):
+    motion: Literal["storyboard", "still", "gentle", "dramatic"] = "storyboard"
+    transition: Literal["cut", "dissolve", "black"] = "cut"
+    transition_seconds: float = Field(default=0.6, ge=0.2, le=1.5)
+    grade: Literal["original", "moonlight", "amber"] = "original"
+    vignette: bool = False
+    grain: bool = False
+    fog: bool = False
+    dust: bool = False
+    light: bool = False
+    whoosh: bool = False
     resolution: Literal[360, 720, 1080] = 720
     quality: Literal["standard", "high"] = "standard"
-    music_percent: int = Field(default=15, ge=0, le=100)
+    music_percent: int = Field(default=5, ge=0, le=100)
     subtitles: bool = False
     font_size: int = Field(default=32, ge=18, le=52)
     position: Literal["top", "bottom"] = "bottom"
@@ -81,6 +91,7 @@ class RenderRequest(BaseModel):
 
 
 class GenerateRequest(BaseModel):
+    refresh_speech: bool = False
     rebuild_scenes: bool = Field(default=False)
     visuals_only: bool = Field(default=False)
 

@@ -6,7 +6,9 @@ import traceback
 from uuid import uuid4
 
 from app.models.schemas import RenderRequest
-from app.services.render_service import render, RenderError
+from app.services.render_service import asset, render, RenderError
+from app.services.local_voice import offline_voice
+from app.services import telugu_voice
 from app.core.config import settings
 from app.core.database import get_connection
 from app.services.media_service import (
@@ -74,6 +76,7 @@ def _update_progress(
 def run_generation_pipeline(
     project_id: str,
     *,
+    refresh_speech: bool = False,
     rebuild_scenes: bool = False,
     visuals_only: bool = False,
 ) -> None:
@@ -133,7 +136,7 @@ def run_generation_pipeline(
         thumbnail_url: str | None = None
         stamp = int(time.time() * 1000)
 
-        for idx, scene in enumerate(scenes):
+        for idx, scene in enumerate([] if refresh_speech else scenes):
             # Pace anonymous Pollinations free-tier requests to avoid 429/503 throttling.
             if (
                 idx > 0
@@ -144,7 +147,7 @@ def run_generation_pipeline(
                 time.sleep(5.5)
             out_path = render_scene_image(
                 project_id,
-                scene,
+                {**scene, "story_context": project["script"]},
                 style=project["style"],
                 aspect_ratio=project["aspect_ratio"],
                 project_title=project["title"],
@@ -181,11 +184,24 @@ def run_generation_pipeline(
                 log_line="Synthesizing Telugu voiceover narration and mood-matched ambient soundtrack...",
             )
             voice_count = 0
+            local_count = 0
+            neural = {}
+            if project["language"] == "te" and (refresh_speech or not settings.elevenlabs_api_key):
+                pending = [s for s in scenes if refresh_speech or not asset(project_id, s.get("audio_url"), "mp3")]
+                neural = telugu_voice.generate(settings.media_dir / project_id, pending, settings.ffmpeg_path)
+            if refresh_speech and len(neural) != len(scenes):
+                raise ValueError("Neural voice unavailable for one or more scenes. Existing clips retained. Check Telugu text and local model.")
             voice_skipped_reason: str | None = None
             updated_scenes: list[dict] = []
             for scene in scenes:
                 scene_copy = dict(scene)
-                if voice_skipped_reason is None:
+                if not refresh_speech and asset(project_id, scene.get("audio_url"), "mp3"):
+                    updated_scenes.append(scene_copy)
+                    voice_count += 1
+                    continue
+                if scene["id"] in neural:
+                    voice_path = neural[scene["id"]]
+                elif voice_skipped_reason is None:
                     voice_path, tts_err = synthesize_scene_voiceover_result(
                         project_id,
                         scene_copy,
@@ -207,6 +223,11 @@ def run_generation_pipeline(
                 else:
                     voice_path = None
 
+                if voice_path is None:
+                    voice_path = offline_voice(settings.media_dir / project_id, scene_copy,
+                                               project["language"], settings.ffmpeg_path)
+                    if voice_path:
+                        local_count += 1
                 if voice_path is not None:
                     voice_url = f"/media/{project_id}/{voice_path.name}?v={stamp}"
                     measured = measure_mp3_duration(voice_path)
@@ -227,6 +248,13 @@ def run_generation_pipeline(
                 updated_scenes.append(scene_copy)
 
             scenes = updated_scenes
+            if voice_count < len(scenes):
+                warning_message = (f"Missing speech in {len(scenes)-voice_count} scene(s). "
+                                   "Check FFmpeg and espeakng-loader, then regenerate.")
+            elif local_count and warning_message:
+                warning_message = "Online voice unavailable. Used offline eSpeak NG."
+            elif local_count and project["language"] == "te":
+                warning_message = f"{local_count} scene(s) used basic eSpeak speech. Preview before exporting."
 
             audio_path = synthesize_ambient_audio(
                 project_id,
@@ -247,7 +275,7 @@ def run_generation_pipeline(
                 progress=86,
                 stage="building_captions",
                 log_line=(
-                    f"Generated {voice_count}/{len(scenes)} voiceover clip(s) synced to {total_synced_dur}s. "
+                    f"Ready {voice_count}/{len(scenes)} voice clips ({len(neural)} Tiny-Voca, {local_count} eSpeak NG) synced to {total_synced_dur}s. "
                     "Building synchronized SRT captions..."
                 ),
             )
@@ -356,6 +384,7 @@ def start_generation_job(
     *,
     rebuild_scenes: bool = False,
     visuals_only: bool = False,
+    refresh_speech: bool = False,
     options: RenderRequest | None = None,
 ) -> bool:
     with _lock:
@@ -380,7 +409,8 @@ def start_generation_job(
         thread = threading.Thread(
             target=_export if options else run_generation_pipeline,
             args=(project_id,),
-            kwargs={"options": options} if options else {"rebuild_scenes": rebuild_scenes, "visuals_only": visuals_only},
+            kwargs={"options": options} if options else {"rebuild_scenes": rebuild_scenes, "visuals_only": visuals_only,
+                                                        "refresh_speech": refresh_speech},
             daemon=True,
             name=f"mp4-{project_id[:8]}" if options else f"rahasya-gen-{project_id[:8]}",
         )

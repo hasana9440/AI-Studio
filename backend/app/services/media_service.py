@@ -17,6 +17,7 @@ import httpx
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
 
 from app.core.config import settings
+from app.services.illustrations import illustrate, subject
 from app.services.script_service import build_english_visual_prompt
 
 HAS_RAQM = bool(features.check("raqm"))
@@ -331,7 +332,7 @@ def render_scene_image(
     scene_index = int(scene.get("scene_index", 0))
     mood = str(scene.get("mood", "mystery"))
     narration = str(scene.get("narration", "")).strip()
-    seed_src = f"{project_id}:{scene_index}:{mood}:{style}:{scene.get('title', '')}"
+    seed_src = f"{project_id}:{scene_index}:{mood}:{style}:{project_title}:{narration}:{scene.get('visual_prompt', '')}"
     seed = int(hashlib.sha256(seed_src.encode("utf-8")).hexdigest()[:8], 16)
 
     if output_path is None:
@@ -368,6 +369,18 @@ def render_scene_image(
     # 3. Guaranteed offline fallback: clean atmospheric Pillow cinema frame
     width, height = ASPECT_DIMENSIONS.get(aspect_ratio, (1280, 720))
     rng = random.Random(seed)
+
+    # Use the actual story before generic visuals inferred by the script template.
+    context = project_title + " " + scene.get("story_context", "")
+    kind = subject(narration) or subject(project_title) or subject(raw_prompt)
+    character = any(word in (context + " " + narration).casefold()
+                    for word in ("రాజు", "బాలుడు", "బాలిక", "raju", "boy", "girl", "child"))
+    if character and not subject(narration) and not subject(project_title):
+        kind = "tree" if scene_index > 0 and any(k in context for k in ("విత్తన", "seed")) else "person"
+    motifs = {"fort": 0, "temple": 1, "ruins": 3}
+    if kind and kind not in motifs:
+        illustrate((width, height), rng, kind, scene_index, character).save(output_path, format="PNG")
+        return output_path
 
     style_map = STYLE_PALETTES.get(style, STYLE_PALETTES["cinematic"])
     top_rgb, bottom_rgb, glow_rgb, accent_rgb, horizon_rgb = style_map.get(
@@ -416,7 +429,8 @@ def render_scene_image(
     # Architectural silhouette foreground
     sil_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     sil_draw = ImageDraw.Draw(sil_layer)
-    _draw_silhouette_scene(sil_draw, width, height, (*horizon_rgb, 245), (*accent_rgb, 180), rng, scene_index)
+    _draw_silhouette_scene(sil_draw, width, height, (*horizon_rgb, 245), (*accent_rgb, 180), rng,
+                           motifs.get(kind, seed % 4))
 
     # Mist band near horizon
     mist_y = int(height * 0.60)

@@ -1,5 +1,14 @@
 # Changelog
 
+- Added optional local Telugu Tiny-Voca narration, voice-only refresh and quieter 5% background defaults. Existing videos require a new export.
+
+## 2026-12-29 - Phase 2
+
+- Added local motion presets, grading, drifting atmosphere, film effects and adjustable transitions with optional sound. No database migration.
+- Fixed missing speech for new offline projects with the Windows espeakng-loader 0.2.4 dependency and FFmpeg. Added story keyword illustrations and provider labels. Preserved linked voice files during regeneration.
+- Added tests of decoded transition colors, frame counts, audio timing and invalid controls.
+- Reordered the roadmap for visuals first. Hybrid media follows cinematic effects, then free voice generation.
+
 ## 2026-12-29 · Phase 1
 
 - Separated explicit MP4 export from generation. Replaced the ambient-only encoder with sequential motion clips and a synchronized, peak-adjusted narration track, configurable ambience and a limiter.

@@ -112,6 +112,10 @@ class Settings:
 
     @property
     def capabilities(self) -> dict[str, object]:
+        from app.services.local_voice import voice_python
+        from app.services.telugu_voice import available
+        neural = bool(self.ffmpeg_path and available())
+        offline_tts = "espeak-ng" if self.ffmpeg_path and voice_python() else "ambient-synth"
         if self.openai_api_key and self.enable_ai_images:
             visual_engine = "openai-dalle3"
         elif self.enable_pollinations:
@@ -128,7 +132,8 @@ class Settings:
                 if self.gemini_api_key
                 else "local-telugu-engine"
             ),
-            "tts_provider": "elevenlabs" if self.elevenlabs_api_key else "ambient-synth",
+            "telugu_neural": neural,
+            "tts_provider": "elevenlabs" if self.elevenlabs_api_key else offline_tts,
             "visual_engine": visual_engine,
             "video_encoder": "ffmpeg-mp4" if self.ffmpeg_path else "interactive-storyboard-player",
             "ffmpeg_available": bool(self.ffmpeg_path),

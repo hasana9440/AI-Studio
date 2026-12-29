@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api } from '../api'
 
 export default function ComposerPanel({
+  capabilities,
   form,
   setForm,
   presets,
@@ -112,7 +113,7 @@ export default function ComposerPanel({
       ? tts.status === 'exhausted' || tts.status === 'quota_exceeded'
         ? tts.message
         : tts.remaining_characters != null && form.script.length > tts.remaining_characters
-          ? `Your script (${form.script.length} chars) exceeds remaining ElevenLabs credits (${tts.remaining_characters.toLocaleString()} chars). Ambient soundtrack will be used as fallback.`
+          ? `Your script exceeds the remaining online voice credits. Offline speech will be attempted.`
           : tts.status === 'unauthorized'
             ? tts.message
             : ''
@@ -181,6 +182,18 @@ export default function ComposerPanel({
         </div>
       )}
 
+      {capabilities && (
+        <p className="workspace-meta">
+          {capabilities.visual_engine === 'pillow-cinema-renderer'
+            ? 'Offline illustrations · Limited scene types' : capabilities.visual_engine}
+          {' / '}
+          {capabilities.telugu_neural && form.language === 'te' && capabilities.tts_provider !== 'elevenlabs'
+            ? 'Telugu Tiny-Voca (offline female voice)'
+            : capabilities.tts_provider === 'espeak-ng' ? 'Offline speech · eSpeak NG (synthetic)'
+            : capabilities.tts_provider === 'ambient-synth' ? 'Background audio only · Speech unavailable'
+            : capabilities.tts_provider}
+        </p>
+      )}
       <form onSubmit={onSubmit}>
         <label>
           <span>Project title</span>

@@ -93,11 +93,15 @@ def generate_project(project_id: str, payload: GenerateRequest | None = None):
         raise HTTPException(status_code=404, detail="Project not found")
 
     opts = payload or GenerateRequest()
-    start_generation_job(
+    if opts.refresh_speech and (opts.rebuild_scenes or opts.visuals_only or not project["scenes"]):
+        raise HTTPException(422, "Voice refresh needs saved scenes and no visual changes.")
+    if not start_generation_job(
         project_id,
         rebuild_scenes=opts.rebuild_scenes,
         visuals_only=opts.visuals_only,
-    )
+        refresh_speech=opts.refresh_speech,
+    ):
+        raise HTTPException(409, "This project already has a job running.")
     updated = project_service.get_project_detail(project_id)
     return updated  # type: ignore[return-value]
 

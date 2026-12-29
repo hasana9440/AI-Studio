@@ -22,7 +22,7 @@ export default function Sidebar({
 
   const tts = credits?.tts
   const creditStatus = tts?.status || 'not_configured'
-  let creditLabel = 'Ambient fallback'
+  let creditLabel = health?.capabilities?.tts_provider === 'espeak-ng' ? 'Offline speech · No credits' : 'Ambient fallback'
   if (tts?.remaining_characters != null && tts?.character_limit > 0) {
     creditLabel = `${tts.remaining_characters.toLocaleString()} / ${tts.character_limit.toLocaleString()} chars`
   } else if (creditStatus === 'missing_permissions') {

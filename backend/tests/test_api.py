@@ -97,7 +97,7 @@ def run_all_tests() -> None:
         pid = project["id"]
 
         # Wait for background generation pipeline to complete
-        deadline = time.time() + 30.0
+        deadline = time.time() + 90.0
         status_data = None
         while time.time() < deadline:
             rs = client.get(f"/api/projects/{pid}/status")
@@ -128,6 +128,15 @@ def run_all_tests() -> None:
         rd = client.get(f"/api/projects/{pid}")
         assert rd.status_code == 200, rd.text
         detail = rd.json()
+        if health["capabilities"]["tts_provider"] == "espeak-ng":
+            for scene in detail["scenes"]:
+                assert scene["audio_url"], detail["error_message"]
+                audio = client.get(scene["audio_url"])
+                assert audio.status_code == 200 and len(audio.content) > 3000
+        from app.services.illustrations import subject
+        assert [subject(line) for line in ("గ్రామంలో", "విత్తనం", "వానలను", "మొక్కగా పెరిగి")] == [
+            "village", "seed", "rain", "tree"
+        ]
         assert len(detail["scenes"]) >= 3
         assert "00:00:00,000 -->" in detail["captions_srt"]
         assert detail["latest_job"] is not None

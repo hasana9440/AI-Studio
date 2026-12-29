@@ -280,6 +280,7 @@ export default function App() {
           {activeView === 'create' && (
             <div className="content-grid">
               <ComposerPanel
+                capabilities={health?.capabilities}
                 form={form}
                 setForm={setForm}
                 presets={presets}
@@ -330,6 +331,7 @@ export default function App() {
           {activeView === 'workspace' && activeProject && (
             <ProjectWorkspace
               project={activeProject}
+              neural={health?.capabilities?.telugu_neural}
               ffmpeg={health?.capabilities?.ffmpeg_available}
               presets={presets}
               onBack={() => setActiveView('projects')}

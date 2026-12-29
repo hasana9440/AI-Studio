@@ -3,6 +3,15 @@ import { api, resolveMediaUrl } from '../api'
 import StudioPlayer from './StudioPlayer'
 
 const MOODS = ['mystery', 'eerie', 'tension', 'reveal', 'dramatic', 'calm']
+const clean = {
+  motion: 'storyboard', grade: 'original', transition: 'cut', transition_seconds: 0.6,
+  fog: false, dust: false, light: false, grain: false, vignette: false, whoosh: false,
+}
+const looks = {
+  'Reset effects': clean,
+  'Midnight mist': { ...clean, motion: 'gentle', grade: 'moonlight', transition: 'dissolve', fog: true, vignette: true },
+  'Desert dusk': { ...clean, motion: 'dramatic', grade: 'amber', transition: 'black', light: true, dust: true },
+}
 const MOTIONS = [
   'slow-zoom-in',
   'slow-zoom-out',
@@ -16,6 +25,7 @@ const MOTIONS = [
 export default function ProjectWorkspace({
   project,
   ffmpeg,
+  neural,
   presets,
   onBack,
   onRefresh,
@@ -88,13 +98,14 @@ export default function ProjectWorkspace({
   const isGenerating = project.status === 'generating'
 
   const [options, setOptions] = useState({
-    resolution: 720, music_percent: 15, subtitles: false, font_size: 32,
+    ...clean,
+    resolution: 720, music_percent: 5, subtitles: false, font_size: 32,
     position: 'bottom', quality: 'standard', allow_silence: false,
   })
   function changeOption(event) {
     const { name, type, checked, value } = event.target
     const next = type === 'checkbox' ? checked :
-      ['resolution', 'music_percent', 'font_size'].includes(name) ? Number(value) : value
+      ['resolution', 'music_percent', 'font_size', 'transition_seconds'].includes(name) ? Number(value) : value
     setOptions((current) => ({ ...current, [name]: next }))
   }
 
@@ -116,7 +127,7 @@ export default function ProjectWorkspace({
     try {
       await api.generateProject(project.id, options)
       onNotify?.(
-        options.rebuild_scenes
+        options.refresh_speech ? 'Creating offline Telugu narration...' : options.rebuild_scenes
           ? 'Rebuilding scenes, visuals & soundtrack…'
           : 'Generating video pipeline…',
         'success'
@@ -279,6 +290,14 @@ export default function ProjectWorkspace({
           >
             {isGenerating ? 'Generating…' : scenes.length ? '↻ Regenerate' : '✦ Generate video'}
           </button>
+          {neural && project.language === 'te' && scenes.length > 0 && (
+            <button type="button" className="secondary-sm-btn" disabled={busy || isGenerating}
+              onClick={() => {
+                if (window.confirm('Replace every voice clip with the local Telugu female voice and retime scenes? Images stay the same.')) {
+                  handleGenerate({ refresh_speech: true })
+                }
+              }}>Refresh Telugu voice</button>
+          )}
           <a className="secondary-sm-btn" href={api.exportUrl(project.id)} download>
             ↓ Export ZIP
           </a>
@@ -330,6 +349,44 @@ export default function ProjectWorkspace({
             </select>
           </label>
         </>}
+        <details className="cinema-options">
+          <summary>Cinematic effects <span>{options.motion} / {options.grade} / {options.transition}</span></summary>
+          <p>Animates saved stills in the exported MP4. Try 360p first. The storyboard stays unchanged.</p>
+          <fieldset disabled={busy || isGenerating}>
+            <div className="cinema-presets">
+              {Object.entries(looks).map(([label, look]) => (
+                <button type="button" key={label} className="secondary-sm-btn"
+                  onClick={() => setOptions(current => ({ ...current, ...look }))}>{label}</button>
+              ))}
+            </div>
+            <label>Camera
+              <select name="motion" value={options.motion} onChange={changeOption}>
+                <option value="storyboard">Storyboard</option><option value="still">Locked</option>
+                <option value="gentle">Gentle</option><option value="dramatic">Dramatic</option>
+              </select>
+            </label>
+            <label>Color
+              <select name="grade" value={options.grade} onChange={changeOption}>
+                <option value="original">Original</option><option value="moonlight">Moonlight</option><option value="amber">Amber</option>
+              </select>
+            </label>
+            <label>Transition
+              <select name="transition" value={options.transition} onChange={changeOption}>
+                <option value="cut">Cut</option><option value="dissolve">Dissolve</option><option value="black">Fade to black</option>
+              </select>
+            </label>
+            {(options.transition !== 'cut' || options.whoosh) && <label>Duration {options.transition_seconds}s
+              <input type="range" name="transition_seconds" min="0.2" max="1.5" step="0.1"
+                value={options.transition_seconds} onChange={changeOption} />
+            </label>}
+            <div className="cinema-layers">
+              {Object.entries({ fog: 'Drifting fog', dust: 'Dust', light: 'Light rays', grain: 'Film grain',
+                vignette: 'Vignette', whoosh: 'Transition sound' }).map(([name, label]) => (
+                <label key={name}><input type="checkbox" name={name} checked={options[name]} onChange={changeOption} /> {label}</label>
+              ))}
+            </div>
+          </fieldset>
+        </details>
         <button type="submit" className="primary-sm-btn" disabled={!ffmpeg || busy || isGenerating || !scenes.length}>Export MP4</button>
         {project.video_url && <a className="secondary-sm-btn" href={api.videoUrl(project.id)}>Download MP4</a>}
       </form>
